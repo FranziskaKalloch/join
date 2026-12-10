@@ -1,22 +1,14 @@
-import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { FormControl } from '@angular/forms';
+import { formatDate, noPastDateValidator, parseLocalDate } from './date.util';
 
-import { DateUtil } from './date.util';
-
-describe('DateUtil', () => {
-  let component: DateUtil;
-  let fixture: ComponentFixture<DateUtil>;
-
-  beforeEach(async () => {
-    await TestBed.configureTestingModule({
-      imports: [DateUtil],
-    }).compileComponents();
-
-    fixture = TestBed.createComponent(DateUtil);
-    component = fixture.componentInstance;
-    await fixture.whenStable();
+describe('Date utilities', () => {
+  it('round-trips an API date without timezone conversion', () => {
+    expect(formatDate(parseLocalDate('2026-12-10'))).toBe('2026-12-10');
   });
 
-  it('should create', () => {
-    expect(component).toBeTruthy();
+  it('rejects a date before today', () => {
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    expect(noPastDateValidator()(new FormControl(yesterday))).toEqual({ pastDate: true });
   });
 });

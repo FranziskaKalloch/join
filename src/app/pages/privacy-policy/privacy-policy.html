@@ -47,7 +47,7 @@
     <li>Assigning tasks to contacts</li>
     <li>Managing contact information</li>
     <li>Creating subtasks</li>
-    <li>Real-time synchronization between users</li>
+    <li>Periodic synchronization between users</li>
   </ul>
 
   <h2>4. Personal Data We Process</h2>
@@ -59,7 +59,7 @@
     <li>Last name</li>
     <li>Email address</li>
     <li>
-      Password information (processed securely through the authentication provider and not stored as
+      Password information (hashed by the Django backend and not stored as
       plain text)
     </li>
   </ul>
@@ -89,7 +89,7 @@
   </p>
 
   <h2>5. Registration and Authentication</h2>
-  <p>User registration and authentication are provided through Supabase Auth.</p>
+  <p>User registration and authentication are provided by the application's Django backend.</p>
   <p>Users can access the application through:</p>
   <ul>
     <li>Email and password registration</li>
@@ -101,15 +101,15 @@
     functionality.
   </p>
 
-  <h2>6. Use of Supabase</h2>
-  <p>Join uses Supabase as a Backend-as-a-Service provider.</p>
-  <p>Supabase provides:</p>
+  <h2>6. Backend Processing</h2>
+  <p>Join sends application data to its Django backend.</p>
+  <p>The backend provides:</p>
   <ul>
-    <li>Database hosting</li>
+    <li>Database access</li>
     <li>Authentication services</li>
-    <li>Real-time data synchronization</li>
+    <li>Shared contact and task data</li>
   </ul>
-  <p>Personal data processed through Supabase may include:</p>
+  <p>Personal data processed by the backend may include:</p>
   <ul>
     <li>Account information</li>
     <li>Contact information</li>
@@ -117,12 +117,9 @@
     <li>Authentication data</li>
     <li>Technical connection information such as IP address and timestamps</li>
   </ul>
-  <p>
-    Data processing by Supabase is subject to Supabase's own privacy policies and security measures.
-  </p>
 
   <h2>7. Database Storage</h2>
-  <p>The application uses a PostgreSQL database provided by Supabase.</p>
+  <p>The application stores its data in the database connected to the Django backend.</p>
   <p>Stored information may include:</p>
   <ul>
     <li>User profiles</li>
@@ -132,9 +129,10 @@
   </ul>
   <p>This data is stored only for providing the application's functionality.</p>
 
-  <h2>8. Real-Time Synchronization</h2>
+  <h2>8. Data Synchronization</h2>
   <p>
-    Join uses Supabase Realtime services to synchronize changes to tasks and contacts between users.
+    While the board or contact page is open, Join periodically requests current data from
+    the backend. Changes made in the application are reloaded after saving.
   </p>
   <p>Data updates are transmitted through secure connections to enable collaboration features.</p>
 
@@ -150,8 +148,9 @@
   <h2>10. Cookies and Local Storage</h2>
   <p>Join does not use cookies for advertising, marketing, or analytics purposes.</p>
   <p>
-    The application uses browser Local Storage through the Supabase client library to store
-    authentication session information, such as access and refresh tokens.
+    The application uses HttpOnly cookies for access and refresh tokens. These cookies
+    cannot be read by application JavaScript. A separate readable CSRF cookie helps protect
+    requests that change data. Authentication tokens are not stored in Local Storage.
   </p>
   <p>This storage is required to keep users authenticated and provide application functionality.</p>
 
@@ -176,13 +175,11 @@
 
   <h2>13. Data Security</h2>
   <p>
-    The application uses HTTPS connections for communication between the client and Supabase
-    services.
+    Production communication between the browser and the application backend uses HTTPS.
   </p>
-  <p>Authentication and password management are handled by Supabase Auth.</p>
+  <p>Authentication and password management are handled by Django.</p>
   <p>
-    Security measures depend partly on the configuration of the Supabase project and database access
-    rules.
+    The backend checks authentication and protects requests that change data with CSRF verification.
   </p>
 
   <h2>14. Data Retention</h2>
@@ -218,5 +215,5 @@
     changes occur.
   </p>
 
-  <p class="source">Last updated: August 2026</p>
+  <p class="source">Last updated: December 2026</p>
 </div>

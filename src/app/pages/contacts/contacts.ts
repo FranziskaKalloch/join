@@ -37,7 +37,7 @@ export class Contacts implements OnInit {
 
   /**
    * Lifecycle hook that initializes the component by loading contacts 
-   * and subscribing to real-time contact changes.
+   * and starting periodic checks for shared contact changes.
    */
   ngOnInit() {
     this.contactService.loadContacts();

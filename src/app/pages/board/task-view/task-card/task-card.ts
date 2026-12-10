@@ -31,14 +31,14 @@ export class TaskCardComponent {
    * Returns the CSS class corresponding to the task's category.
    */
   get categoryClass(): string {
-    return (this.task.category as any) === 'technical-task' ? 'technicalTask' : 'userStory';
+    return this.task.category === 'technicalTask' ? 'technicalTask' : 'userStory';
   }
 
   /**
    * Returns the formatted display name for the task's category.
    */
   get categoryDisplayName(): string {
-    return (this.task.category as any) === 'technical-task' ? 'Technical Task' : 'User Story';
+    return this.task.category === 'technicalTask' ? 'Technical Task' : 'User Story';
   }
 
   /**

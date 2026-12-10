@@ -1,13 +1,13 @@
 import { TestBed } from '@angular/core/testing';
 
-import { SupabaseService } from './supabase.service';
+import { Csrf } from './csrf';
 
-describe('SupabaseService', () => {
-  let service: SupabaseService;
+describe('Csrf', () => {
+  let service: Csrf;
 
   beforeEach(() => {
     TestBed.configureTestingModule({});
-    service = TestBed.inject(SupabaseService);
+    service = TestBed.inject(Csrf);
   });
 
   it('should be created', () => {

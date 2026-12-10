@@ -17,7 +17,7 @@ export class TaskUtil {
  * @returns The CSS class name matching the category.
  */
 export function getCategoryClass(category: TaskCategory | string): string {
-  return category === 'technical-task'
+  return category === 'technicalTask'
     ? 'technicalTask'
     : 'userStory';
 }
@@ -29,7 +29,7 @@ export function getCategoryClass(category: TaskCategory | string): string {
  * @returns The human-readable task category name.
  */
 export function getCategoryDisplayName(category: TaskCategory | string): string {
-  return category === 'technical-task'
+  return category === 'technicalTask'
     ? 'Technical Task'
     : 'User Story';
 }

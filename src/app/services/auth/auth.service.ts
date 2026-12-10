@@ -1,155 +1,123 @@
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { inject, Injectable, signal } from '@angular/core';
-import { User } from '@supabase/supabase-js';
+import { firstValueFrom } from 'rxjs';
 
-import { Contact } from '../../interfaces/contacts/contact';
-import { splitFullName } from '../../utils/name.util/name.util';
+import { DjangoUser } from '../../interfaces/auth/django-user';
 import { ContactService } from '../contacts/contact.service';
-import { SupabaseService } from '../supabase/supabase.service';
+import { TaskService } from '../tasks/task.service';
 
-@Injectable({
-  providedIn: 'root',
-})
+@Injectable({ providedIn: 'root' })
 export class AuthService {
-  private supabaseService = inject(SupabaseService);
+  private http = inject(HttpClient);
   private contactService = inject(ContactService);
-  isLoggedIn = signal<boolean>(false);
-  currentUser = signal<User | null>(null);
-
-  /**
-   * Registers a new user with Supabase and creates a corresponding contact.
-   *
-   * The method first checks whether a contact with the given name already
-   * exists. If the registration succeeds, a new contact is created and
-   * linked to the authenticated user.
-   *
-   * @param fullName The full name of the user.
-   * @param email The email address used for registration.
-   * @param password The password for the new user account.
-   * @returns A promise that resolves with `true` if the user and contact
-   * were created successfully, otherwise `false`.
-   */
-  async signUpNewUser(fullName: string, email: string, password: string): Promise<boolean> {
-    const { firstname, lastname } = splitFullName(fullName);
-
-    const { data, error } = await this.supabaseService.supabase.auth.signUp({
-      email: email,
-      password: password,
-      options: {
-        emailRedirectTo: 'http://localhost:4200/login',
-        data: {
-          full_name: fullName,
-        },
-      },
-    });
-
-    if (error) {
-      return false;
-    }
-
-    const contactAdded = await this.contactService.addContact({
-      firstname: firstname,
-      lastname: lastname,
-      email: email,
-      authUserId: data.user?.id,
-    });
-    if (!contactAdded) {
-      return false;
-    }
-    return true;
-  }
-
-  /**
-   * Signs in a user with email and password via Supabase.
-   * Sets the `isLoggedIn` signal to true on successful login.
-   *
-   * @param email - The user's email address
-   * @param password - The user's password
-   * @returns true if login was successful, false if credentials were invalid
-   */
-  async signIn(email: string, password: string): Promise<boolean> {
-    const { data, error } = await this.supabaseService.supabase.auth.signInWithPassword({
-      email: email,
-      password: password,
-    });
-
-    if (error || !data.user) {
-      return false;
-    }
-
-    this.currentUser.set(data.user);
-    this.isLoggedIn.set(true);
-
-    return true;
-  }
-
-  /**
-   * Signs out the current user and clears the local authentication state.
-   *
-   * @returns A promise that resolves with true when the logout was successful.
-   */
-  async signOut(): Promise<boolean> {
-    const { error } = await this.supabaseService.supabase.auth.signOut();
-
-    if (error) {
-      return false;
-    }
-
-    this.currentUser.set(null);
-    this.isLoggedIn.set(false);
-
-    return true;
-  }
-
-  /**
-   * Retrieves the currently authenticated user from Supabase and updates
-   * the local authentication state.
-   *
-   * If no authenticated user exists or an error occurs, the current user
-   * is cleared and the logged-in state is set to false.
-   *
-   * @returns A promise that resolves when the authentication state has been updated.
-   */
-  async getUser(): Promise<void> {
-    const {
-      data: { user },
-      error,
-    } = await this.supabaseService.supabase.auth.getUser();
-
-    if (error || !user) {
-      this.currentUser.set(null);
-      this.isLoggedIn.set(false);
-      return;
-    }
-    this.currentUser.set(user);
-    this.isLoggedIn.set(true);
-  }
-
-  /**
-   * Signs in a user anonymously via Supabase (guest access without an account).
-   * Sets the `isLoggedIn` and `currentUser` signals on successful sign-in.
-   *
-   * @returns true if sign-in was successful, false otherwise
-   */
-  async signInAnonymously(): Promise<boolean> {
-    const {
-      data: { user },
-      error,
-    } = await this.supabaseService.supabase.auth.signInAnonymously({});
-
-    if (error) {
-      return false;
-    }
-    this.isLoggedIn.set(true);
-    this.currentUser.set(user);
-    return true;
-  }
-
+  private taskService = inject(TaskService);
+  isLoggedIn = signal(false);
+  currentUser = signal<DjangoUser | null>(null);
+  registrationError = signal('');
   showSummaryGreeting = signal(true);
 
+  /** Register a user and their linked contact through Django. */
+  async signUpNewUser(
+    fullName: string, email: string, password: string,
+    confirmedPassword: string, privacyPolicy: boolean,
+  ): Promise<boolean> {
+    this.registrationError.set('');
+    try {
+      await firstValueFrom(this.http.post<{ full_name: string; email: string }>(
+        '/api/sign-up/', {
+          full_name: fullName,
+          email: email.trim().toLowerCase(),
+          password,
+          confirm_password: confirmedPassword,
+          privacy_policy: privacyPolicy,
+        },
+      ));
+      return true;
+    } catch (error) {
+      this.registrationError.set(this.getRegistrationError(error));
+      return false;
+    }
+  }
+
+  /** Sign in with Django cookies and load the complete user profile. */
+  async signIn(email: string, password: string): Promise<boolean> {
+    try {
+      await firstValueFrom(this.http.post('/api/login/', {
+        email: email.trim().toLowerCase(), password,
+      }));
+      await this.loadProfile();
+      return true;
+    } catch {
+      this.clearSession();
+      return false;
+    }
+  }
+
+  /** Clear Django cookies and reset local data after successful logout. */
+  async signOut(): Promise<boolean> {
+    try {
+      await firstValueFrom(this.http.post('/api/logout/', {}));
+      this.clearSession();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Restore the current user from Django, including refreshed cookies. */
+  async getUser(): Promise<void> {
+    try {
+      await this.loadProfile();
+    } catch {
+      this.clearSession();
+    }
+  }
+
+  /** Create a temporary Django guest account and load its profile. */
+  async signInAnonymously(): Promise<boolean> {
+    try {
+      await firstValueFrom(this.http.post('/api/guest-login/', {}));
+      await this.loadProfile();
+      return true;
+    } catch {
+      this.clearSession();
+      return false;
+    }
+  }
+
+  /** Store the profile shared by login, guest login, and route restoration. */
+  private async loadProfile(): Promise<void> {
+    const user = await firstValueFrom(this.http.get<DjangoUser>('/api/auth/user/'));
+    this.currentUser.set(user);
+    this.isLoggedIn.set(true);
+  }
+
+  /** Clear data and stop polling when the authenticated session ends. */
+  private clearSession(): void {
+    this.currentUser.set(null);
+    this.isLoggedIn.set(false);
+    this.contactService.clear();
+    this.taskService.clear();
+  }
+
+  /** Present Django validation errors without exposing submitted credentials. */
+  private getRegistrationError(error: unknown): string {
+    if (error instanceof HttpErrorResponse && error.status === 400
+      && error.error && typeof error.error === 'object') {
+      return Object.values(error.error)
+        .flatMap((value) => Array.isArray(value) ? value : [value])
+        .filter((value): value is string => typeof value === 'string')
+        .join(' ') || 'Registration failed. Please check your entries.';
+    }
+    return 'Registration failed. Please try again.';
+  }
+
+  /** Show the greeting after the next successful sign-in. */
   resetSummaryGreeting(): void {
     this.showSummaryGreeting.set(true);
   }
 
+  /** Hide the greeting until the next successful sign-in. */
   hideSummaryGreeting(): void {
     this.showSummaryGreeting.set(false);
   }

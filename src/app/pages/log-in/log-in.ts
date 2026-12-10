@@ -4,6 +4,7 @@ import { Router, RouterLink } from '@angular/router';
 
 import { AuthService } from '../../services/auth/auth.service';
 import { emailValidator } from '../../utils/email.util/email.util';
+import { Csrf } from '../../services/csrf/csrf';
 
 @Component({
   selector: 'app-log-in',
@@ -13,6 +14,7 @@ import { emailValidator } from '../../utils/email.util/email.util';
 })
 export class LogIn {
   private authService = inject(AuthService);
+  private csrf = inject(Csrf);
   private router = inject(Router);
   showPassword = signal(false);
   loginError = signal(false);
@@ -116,6 +118,16 @@ export class LogIn {
    * or enters a value in the email field.
    */
   ngOnInit(): void {
+    this.csrf.getToken().subscribe({
+      next: () => {
+        console.log('CSRF request successful.');
+      },
+      error: (error) => {
+        console.error('CSRF request failed:', error);
+      },
+    });
+
+
     this.password.valueChanges.subscribe(() => {
       if (this.loginError()) {
         this.loginError.set(false);

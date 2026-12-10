@@ -3,12 +3,12 @@ import { AbstractControl, FormControl, FormGroup, ReactiveFormsModule, Validatio
 import { Router, RouterModule } from '@angular/router';
 
 import { AuthService } from '../../services/auth/auth.service';
-import { ContactService } from '../../services/contacts/contact.service';
-import { emailValidator, emailExistsValidator } from '../../utils/email.util/email.util';
+import { Csrf } from '../../services/csrf/csrf';
+import { emailValidator } from '../../utils/email.util/email.util';
 
 /**
  * Validates that the input control value contains at least two words.
- * 
+ *
  * @param control The abstract control to validate.
  * @returns An object with `notTwoWords: true` if invalid, otherwise null.
  */
@@ -30,9 +30,9 @@ const twoWordsValidator: ValidatorFn = (control: AbstractControl): ValidationErr
 })
 export class SignUp {
   private authService = inject(AuthService);
-  private contactService = inject(ContactService);
   private router = inject(Router);
   private cdr = inject(ChangeDetectorRef);
+  private csrf = inject(Csrf);
 
   showPassword = false;
   showConfirmPassword = false;
@@ -48,7 +48,6 @@ export class SignUp {
     email: new FormControl('', {
       nonNullable: true,
       validators: [Validators.required, emailValidator()],
-      asyncValidators: [emailExistsValidator(this.contactService, () => undefined)],
     }),
     password: new FormControl('', {
       nonNullable: true,
@@ -63,6 +62,18 @@ export class SignUp {
       validators: [Validators.requiredTrue],
     }),
   });
+
+  /** Request the CSRF cookie when the registration page opens. */
+  ngOnInit(): void {
+    this.csrf.getToken().subscribe({
+      next: () => {
+        console.log('CSRF request successful.');
+      },
+      error: (error) => {
+        console.error('CSRF request failed:', error);
+      },
+    });
+  }
 
   /**
    * Toggles the visibility state of the password input field.
@@ -106,7 +117,7 @@ export class SignUp {
 
   /**
    * Checks if the form is invalid, marks all fields as touched, and handles state cleanup if true.
-   * 
+   *
    * @returns True if form is invalid, otherwise false.
    */
   private isFormInvalid(): boolean {
@@ -120,7 +131,7 @@ export class SignUp {
 
   /**
    * Validates if the password and confirmation password fields match.
-   * 
+   *
    * @returns True if passwords mismatch, otherwise false.
    */
   private isPasswordMismatch(): boolean {
@@ -139,8 +150,16 @@ export class SignUp {
    * Sends the user registration request to the authentication service and handles the result.
    */
   private async processRegistration(): Promise<void> {
-    const { fullName, email, password } = this.extractFormValues();
-    const signUpSuccessful = await this.authService.signUpNewUser(fullName, email, password);
+    const { fullName, email, password, confirmedPassword, privacyPolicy } =
+      this.extractFormValues();
+
+    const signUpSuccessful = await this.authService.signUpNewUser(
+      fullName,
+      email,
+      password,
+      confirmedPassword,
+      privacyPolicy,
+    );
 
     if (!signUpSuccessful) {
       this.handleRegistrationFailure();
@@ -152,22 +171,24 @@ export class SignUp {
 
   /**
    * Extracts raw values from the sign-up form controls.
-   * 
+   *
    * @returns An object containing form field values.
    */
   private extractFormValues() {
-    return {
-      fullName: this.signUpForm.controls.fullName.value,
-      email: this.signUpForm.controls.email.value,
-      password: this.signUpForm.controls.password.value,
-    };
-  }
+  return {
+    fullName: this.signUpForm.controls.fullName.value,
+    email: this.signUpForm.controls.email.value,
+    password: this.signUpForm.controls.password.value,
+    confirmedPassword: this.signUpForm.controls.confirmedPassword.value,
+    privacyPolicy: this.signUpForm.controls.privacyPolicy.value,
+  };
+}
 
   /**
    * Sets error state variables when registration fails.
    */
   private handleRegistrationFailure(): void {
-    this.errorMessage = 'Registration failed. Email might already be in use or contact exists.';
+    this.errorMessage = this.authService.registrationError();
     this.finalizeSubmissionFailure();
   }
 

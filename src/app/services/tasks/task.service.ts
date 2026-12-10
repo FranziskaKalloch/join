@@ -1,233 +1,156 @@
-import { inject, Injectable, OnInit, signal } from '@angular/core';
-import { RealtimeChannel } from '@supabase/supabase-js';
+import { HttpClient } from '@angular/common/http';
+import { inject, Injectable, OnDestroy, signal } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
 
+import { Subtask } from '../../interfaces/task/subtask';
 import { Task } from '../../interfaces/task/task';
-import { TaskPriority, TaskStatus } from '../../interfaces/task/task.types';
-import { SupabaseService } from '../supabase/supabase.service';
+import { TaskCategory, TaskPriority, TaskStatus } from '../../interfaces/task/task.types';
 
-@Injectable({
-  providedIn: 'root',
-})
-export class TaskService {
-  private supabase = inject(SupabaseService);
-  private taskChannel: RealtimeChannel | undefined;
+interface ApiTask {
+  id: number;
+  title: string;
+  description: string;
+  due_date: string;
+  priority: TaskPriority;
+  category: TaskCategory;
+  status: TaskStatus;
+  assigned_to: number[];
+  subtasks: Subtask[];
+  created_at: string;
+}
+
+@Injectable({ providedIn: 'root' })
+export class TaskService implements OnDestroy {
+  private http = inject(HttpClient);
+  private pollTimer?: ReturnType<typeof setInterval>;
+  private revision = 0;
   tasks = signal<Task[]>([]);
   selectedTask = signal<Task | null>(null);
+  loadError = signal('');
 
-  /**
-   * Loads all tasks from the Supabase database and maps them
-   * to the application's Task interface.
-   *
-   * The loaded tasks are stored in the tasks signal and also
-   * returned as an array.
-   *
-   * @returns A promise that resolves with an array of all loaded tasks.
-   * Returns an empty array if the request fails or no data is available.
-   */
+  /** Load Django tasks, assignments, and saved subtask IDs. */
   async loadTasks(): Promise<Task[]> {
-    const { data, error } = await this.supabase.supabase.from('tasks').select('*');
-
-    if (!error && data) {
-      const mappedTasks: Task[] = data.map((task: any) => ({
-        id: task.id,
-        title: task.title,
-        description: task.description,
-        dueDate: task.due_date,
-        priority: task.priority,
-        category: task.category,
-        status: task.status,
-        assignedContactIds: task.assigned_contact_ids,
-        subtasks: task.subtasks,
-        createdAt: task.created_at,
-        authUserId: task.auth_user_id,
-      }));
-
-      this.tasks.set(mappedTasks);
-      return mappedTasks;
+    const revision = this.revision;
+    try {
+      const data = await firstValueFrom(this.http.get<ApiTask[]>('/api/tasks/'));
+      const tasks = data.map((task) => this.mapTask(task));
+      if (revision !== this.revision) return [];
+      this.tasks.set(tasks);
+      this.loadError.set('');
+      const selectedId = this.selectedTask()?.id;
+      if (selectedId !== undefined) {
+        this.selectedTask.set(tasks.find((task) => task.id === selectedId) ?? null);
+      }
+      return tasks;
+    } catch {
+      if (revision === this.revision) this.loadError.set('Tasks could not be loaded.');
+      return [];
     }
-    return [];
   }
 
-  /**
-   * Creates a new task in the Supabase database.
-   *
-   * After the task has been successfully created, all tasks are
-   * reloaded to keep the local tasks signal up to date.
-   *
-   * @param task The task data to create, excluding the id and createdAt properties.
-   * @returns A promise that resolves when the task has been created and the task list has been updated.
-   */
+  /** Create a task and reload the shared board after a successful response. */
   async createTask(task: Omit<Task, 'id' | 'createdAt'>): Promise<void> {
-    const { data, error } = await this.supabase.supabase.from('tasks').insert([
-      {
-        title: task.title,
-        description: task.description,
-        due_date: task.dueDate,
-        priority: task.priority,
-        category: task.category,
-        status: task.status,
-        assigned_contact_ids: task.assignedContactIds,
-        subtasks: task.subtasks,
-        auth_user_id: task.authUserId,
-      },
-    ]);
-    if (!error) {
-      await this.loadTasks();
-    }
+    await firstValueFrom(this.http.post<ApiTask>('/api/tasks/', this.taskPayload(task)));
+    await this.loadTasks();
   }
 
-  /**
-   * Updates an existing task in the Supabase database.
-   *
-   * After the task has been successfully updated, all tasks are
-   * reloaded and the selected task signal is updated with the
-   * latest version of the task.
-   *
-   * @param task The task containing the updated values.
-   * @returns A promise that resolves when the task has been updated and the local state has been refreshed.
-   * @throws Throws an error if the task could not be updated.
-   */
+  /** Update a task, preserving the IDs of existing subtasks. */
   async updateTask(task: Task): Promise<void> {
-    const { error } = await this.supabase.supabase
-      .from('tasks')
-      .update({
-        title: task.title,
-        description: task.description,
-        due_date: task.dueDate,
-        priority: task.priority,
-        category: task.category,
-        status: task.status,
-        assigned_contact_ids: task.assignedContactIds,
-        subtasks: task.subtasks,
-        auth_user_id: task.authUserId,
-      })
-      .eq('id', task.id);
-
-    if (error) {
-      throw error;
-    }
-
+    const saved = await firstValueFrom(this.http.patch<ApiTask>(
+      '/api/tasks/' + task.id + '/', this.taskPayload(task),
+    ));
     await this.loadTasks();
-
-    const updatedTask = this.tasks().find((t) => t.id === task.id);
-
-    if (updatedTask) {
-      this.selectedTask.set(updatedTask);
-    }
+    this.selectedTask.set(this.mapTask(saved));
   }
 
-  /**
-   * Deletes a task from the Supabase database.
-   *
-   * If the deleted task is currently selected, the selected task
-   * signal is cleared. Afterwards, all tasks are reloaded to keep
-   * the local state up to date.
-   *
-   * @param taskId The id of the task to delete.
-   * @returns A promise that resolves when the task has been deleted and the task list has been refreshed.
-   * @throws Throws an error if the task could not be deleted.
-   */
+  /** Delete a task and its subtasks through Django. */
   async deleteTask(taskId: number): Promise<void> {
-    const { error } = await this.supabase.supabase.from('tasks').delete().eq('id', taskId);
-    if (error) {
-      throw error;
-    }
-    if (this.selectedTask()?.id === taskId) {
-      this.selectedTask.set(null);
-    }
+    await firstValueFrom(this.http.delete('/api/tasks/' + taskId + '/'));
+    if (this.selectedTask()?.id === taskId) this.selectedTask.set(null);
     await this.loadTasks();
   }
 
-  /**
-   * Subscribes to realtime changes on the tasks table.
-   *
-   * Whenever a task is created, updated, or deleted in the database,
-   * the local task list is reloaded to keep the application state
-   * synchronized with Supabase.
-   */
+  /** Poll for changes from other clients while the board is open. */
   subscribeToTaskChanges(): void {
-    this.taskChannel = this.supabase.supabase
-      .channel('task-changes')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'tasks' },
-
-        async () => {
-          await this.loadTasks();
-        },
-      )
-      .subscribe();
+    this.unsubscribeFromTaskChanges();
+    void this.loadTasks();
+    this.pollTimer = setInterval(() => { void this.loadTasks(); }, 15000);
   }
 
-  /**
-   * Unsubscribes from the realtime task changes channel.
-   *
-   * Removes the active Supabase realtime channel and clears the
-   * local channel reference to stop receiving task updates.
-   *
-   * @returns A promise that resolves when the realtime subscription has been removed.
-   */
-  async unsubscribeFromTaskChanges(): Promise<void> {
-    if (this.taskChannel) {
-      await this.supabase.supabase.removeChannel(this.taskChannel);
-      this.taskChannel = undefined;
-    }
+  /** Stop polling when leaving the board. */
+  unsubscribeFromTaskChanges(): void {
+    if (this.pollTimer !== undefined) clearInterval(this.pollTimer);
+    this.pollTimer = undefined;
   }
 
-  /**
-   * Updates the status of an existing task in the Supabase database.
-   *
-   * After the status has been successfully updated, all tasks are
-   * reloaded to keep the local task list synchronized with the database.
-   *
-   * @param taskId The id of the task to update.
-   * @param status The new status to assign to the task.
-   * @returns A promise that resolves when the task status has been updated and the task list has been refreshed.
-   * @throws Throws an error if the task status could not be updated.
-   */
+  /** Change a board column without sending unrelated task fields. */
   async updateTaskStatus(taskId: number, status: TaskStatus): Promise<void> {
-    const { error } = await this.supabase.supabase
-      .from('tasks')
-      .update({
-        status: status,
-      })
-      .eq('id', taskId);
-    if (error) {
-      throw error;
-    }
+    await firstValueFrom(this.http.patch('/api/tasks/' + taskId + '/', { status }));
     await this.loadTasks();
   }
 
-  /**
-   * Returns all tasks with the specified status.
-   *
-   * @param status The status used to filter the tasks.
-   * @returns An array containing all tasks with the given status.
-   */
+  /** Return tasks belonging to the requested board column. */
   getTasksByStatus(status: TaskStatus): Task[] {
-    return this.tasks().filter((task) => {
-      return task.status === status;
-    });
+    return this.tasks().filter((task) => task.status === status);
   }
 
-  /**
-   * Toggles the completion state of a subtask and updates
-   * the corresponding task in the Supabase database.
-   *
-   * @param task The task containing the subtask to update.
-   * @param index The index of the subtask to toggle.
-   * @returns A promise that resolves when the task has been updated.
-   */
+  /** Save a subtask toggle before changing the local task state. */
   async toggleSubtask(task: Task, index: number): Promise<void> {
-    task.subtasks[index].done = !task.subtasks[index].done;
-
-    await this.updateTask(task);
+    const subtasks = task.subtasks.map((subtask, subtaskIndex) => subtaskIndex === index
+      ? { ...subtask, done: !subtask.done } : subtask);
+    await this.updateTask({ ...task, subtasks });
   }
 
-  /**
-   * Clears the currently selected task.
-   */
+  /** Clear the selected task when its dialog closes. */
   clearSelectedTask(): void {
     this.selectedTask.set(null);
+  }
+
+  /** Reset session data and ignore responses from earlier sessions. */
+  clear(): void {
+    this.revision++;
+    this.unsubscribeFromTaskChanges();
+    this.tasks.set([]);
+    this.selectedTask.set(null);
+    this.loadError.set('');
+  }
+
+  /** Release polling resources when Angular destroys the service. */
+  ngOnDestroy(): void {
+    this.unsubscribeFromTaskChanges();
+  }
+
+  /** Map serializer fields to the existing task UI model. */
+  private mapTask(task: ApiTask): Task {
+    return {
+      id: task.id,
+      title: task.title,
+      description: task.description,
+      dueDate: task.due_date,
+      priority: task.priority,
+      category: task.category,
+      status: task.status,
+      assignedContactIds: task.assigned_to,
+      subtasks: task.subtasks,
+      createdAt: task.created_at,
+    };
+  }
+
+  /** Translate UI fields and retain existing subtask IDs for nested updates. */
+  private taskPayload(task: Omit<Task, 'id' | 'createdAt'>) {
+    return {
+      title: task.title,
+      description: task.description,
+      due_date: task.dueDate,
+      priority: task.priority,
+      category: task.category,
+      status: task.status,
+      assigned_to: task.assignedContactIds,
+      subtasks: task.subtasks.map((subtask) => ({
+        ...(subtask.id !== undefined ? { id: subtask.id } : {}),
+        title: subtask.title,
+        done: subtask.done,
+      })),
+    };
   }
 }

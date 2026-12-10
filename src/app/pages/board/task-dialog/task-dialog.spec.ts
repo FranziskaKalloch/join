@@ -7,6 +7,8 @@ describe('TaskDialog', () => {
   let fixture: ComponentFixture<TaskDialog>;
 
   beforeEach(async () => {
+    HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+    HTMLDialogElement.prototype.close = function () { this.open = false; };
     await TestBed.configureTestingModule({
       imports: [TaskDialog],
     }).compileComponents();

@@ -22,7 +22,6 @@ import { Contact } from '../../interfaces/contacts/contact';
 import { Subtask } from '../../interfaces/task/subtask';
 import { Task } from '../../interfaces/task/task';
 import { TaskCategory, TaskPriority, TaskStatus } from '../../interfaces/task/task.types';
-import { AuthService } from '../../services/auth/auth.service';
 import { DialogService, DialogType } from '../../services/dialog/dialog.service';
 import { TaskService } from '../../services/tasks/task.service';
 import { ToastService } from '../../services/toast/toast-service';
@@ -49,7 +48,6 @@ import { Subtasks } from './subtasks/subtasks/subtasks';
 export class AddTask {
   minDate = getTodayDateString();
   private taskService = inject(TaskService);
-  private authService = inject(AuthService);
   private router = inject(Router);
   private elementRef = inject(ElementRef);
   private toastService = inject(ToastService);
@@ -210,7 +208,6 @@ export class AddTask {
       status: this.selectedStatus,
       assignedContactIds: this.selectedContacts.map((c) => c.id!),
       subtasks: this.subtasks(),
-      authUserId: this.authService.currentUser()?.id,
     };
   }
 
@@ -245,8 +242,8 @@ export class AddTask {
    * Available task categories for the category dropdown.
    */
   categories = [
-    { label: 'Technical Task', value: 'technical-task' },
-    { label: 'User Story', value: 'user-story' },
+    { label: 'Technical Task', value: 'technicalTask' },
+    { label: 'User Story', value: 'userStory' },
   ];
 
   /**

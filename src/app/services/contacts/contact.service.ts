@@ -1,252 +1,159 @@
-import { inject, Injectable, signal } from '@angular/core';
-import { RealtimeChannel } from '@supabase/supabase-js';
+import { HttpClient } from '@angular/common/http';
+import { inject, Injectable, OnDestroy, signal } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
 
-import { Contact as ContactInterface } from '../../interfaces/contacts/contact';
-import { splitFullName } from '../../utils/name.util/name.util';
-import { SupabaseService } from '../supabase/supabase.service';
+import { Contact } from '../../interfaces/contacts/contact';
 
-@Injectable({
-  providedIn: 'root',
-})
-export class ContactService {
-  private supabaseService = inject(SupabaseService);
-  contacts = signal<ContactInterface[]>([]);
-  selectedContact = signal<ContactInterface | null>(null);
-  channels: RealtimeChannel | undefined;
+interface ApiContact {
+  id: number;
+  first_name: string;
+  last_name: string;
+  email: string;
+  phone: string;
+  user_id: number | null;
+}
+
+@Injectable({ providedIn: 'root' })
+export class ContactService implements OnDestroy {
+  private http = inject(HttpClient);
+  private pollTimer?: ReturnType<typeof setInterval>;
+  private revision = 0;
+  contacts = signal<Contact[]>([]);
+  selectedContact = signal<Contact | null>(null);
+  loadError = signal('');
 
   private bubbleColors = [
-    '#FF7A00',
-    '#FF5EB3',
-    '#6E52FF',
-    '#9327FF',
-    '#00BEE8',
-    '#1FD7C1',
-    '#FF745E',
-    '#FFA35E',
-    '#FC71FF',
-    '#FFC702',
-    '#0038FF',
-    '#C3FF2B',
-    '#FFE62B',
-    '#FF4646',
-    '#FFBB2B',
+    '#FF7A00', '#FF5EB3', '#6E52FF', '#9327FF', '#00BEE8',
+    '#1FD7C1', '#FF745E', '#FFA35E', '#FC71FF', '#FFC702',
+    '#0038FF', '#C3FF2B', '#FFE62B', '#FF4646', '#FFBB2B',
   ];
 
-  /**
-   * Loads all contacts from the Supabase database.
-   * Maps the database fields to the contact interface and updates
-   * the contacts signal.
-   *
-   * If a contact is currently selected, the selected contact is updated
-   * with the latest database values.
-   *
-   * @returns A promise containing the loaded contacts or an empty array
-   * if the request was unsuccessful.
-   */
-  async loadContacts(): Promise<ContactInterface[]> {
-    const { data, error } = await this.supabaseService.supabase
-      .from('user_join')
-      .select('*')
-      .order('user_firstname', { ascending: true });
-
-    if (!error && data) {
-      const mappedContacts: ContactInterface[] = data.map((contact: any) => ({
-        id: contact.id,
-        firstname: contact.user_firstname,
-        lastname: contact.user_lastname,
-        email: contact.user_mail,
-        phone: contact.user_phone,
-        initials: this.getInitials(contact.user_firstname, contact.user_lastname),
-        colors: this.getBubbleColors(contact.id || 0),
-        authUserId: contact.auth_user_id,
-      }));
-      this.contacts.set(mappedContacts);
-      const selectedContact = this.selectedContact();
-      if (selectedContact) {
-        const updatedSelectedContact = mappedContacts.find(
-          (contact) => contact.id === selectedContact.id,
-        );
-
-        if (updatedSelectedContact) {
-          this.selectedContact.set(updatedSelectedContact);
-        }
+  /** Load Django contacts and translate their fields for the UI. */
+  async loadContacts(): Promise<Contact[]> {
+    const revision = this.revision;
+    try {
+      const data = await firstValueFrom(this.http.get<ApiContact[]>('/api/contact/'));
+      const contacts = data.map((contact) => this.mapContact(contact))
+        .sort((a, b) => a.firstname.localeCompare(b.firstname));
+      if (revision !== this.revision) return [];
+      this.contacts.set(contacts);
+      this.loadError.set('');
+      const selectedId = this.selectedContact()?.id;
+      if (selectedId !== undefined) {
+        this.selectedContact.set(contacts.find((contact) => contact.id === selectedId) ?? null);
       }
-      return mappedContacts;
+      return contacts;
+    } catch {
+      if (revision === this.revision) this.loadError.set('Contacts could not be loaded.');
+      return [];
     }
-    return [];
   }
 
-  /**
-   * Retrieves all contacts by loading them from the database.
-   *
-   * @returns A promise containing an array of contacts.
-   */
-  async getContacts(): Promise<ContactInterface[]> {
+  /** Load the contact list for existing component callers. */
+  getContacts(): Promise<Contact[]> {
     return this.loadContacts();
   }
 
-  /**
-   * Creates the initials of a contact using the first letter
-   * of the first name and last name.
-   *
-   * @param firstName The contact's first name.
-   * @param lastName The contact's last name.
-   * @returns The uppercase initials of the contact.
-   */
+  /** Return initials from the first and last names. */
   getInitials(firstName?: string, lastName?: string): string {
-    const firstLetter = firstName && firstName[0] ? firstName[0].toUpperCase() : '';
-    const secondLetter = lastName && lastName[0] ? lastName[0].toUpperCase() : '';
-    return firstLetter + secondLetter;
+    return (firstName?.[0] ?? '').toUpperCase() + (lastName?.[0] ?? '').toUpperCase();
   }
 
-  /**
-   * Returns a bubble color based on the contact's ID.
-   * The modulo operator ensures that the color index always remains
-   * within the available color array.
-   *
-   * @param id The ID of the contact.
-   * @returns The assigned hexadecimal color value.
-   */
+  /** Assign a stable color based on the saved contact ID. */
   getBubbleColors(id: number): string {
-    const index = id % this.bubbleColors.length;
-    return this.bubbleColors[index];
+    return this.bubbleColors[id % this.bubbleColors.length];
   }
 
-  /**
-   * Checks whether a contact with the given email already exists
-   * in the database.
-   *
-   * When editing a contact, an optional contact ID can be excluded
-   * from the duplicate check.
-   *
-   * @param email The complete email of the contact.
-   * @param excludeId Optional ID of a contact that should be excluded.
-   * @returns A promise resolving to true if the contact exists,
-   * otherwise false.
-   */
+  /** Check Django contacts for an email, excluding the contact being edited. */
   async emailExists(email: string, excludeId?: number): Promise<boolean> {
-    let query = this.supabaseService.supabase
-      .from('user_join')
-      .select('id')
-      .eq('user_mail', email.toLowerCase());
-
-    if (excludeId !== undefined) {
-      query = query.not('id', 'eq', excludeId);
-    }
-
-    const { data, error } = await query.maybeSingle();
-
-    if (error) {
-      return false;
-    }
-
-    return !!data;
-  }
-
-  /**
-   * Adds a new contact to the Supabase database.
-   * Reloads the contact list and selects the newly created contact
-   * after a successful insertion.
-   *
-   * @param contact The contact that should be added.
-   * @returns A promise resolving to true if the contact was added
-   * successfully, otherwise false.
-   */
-  async addContact(contact: ContactInterface): Promise<boolean> {
-    const { data, error } = await this.supabaseService.supabase
-      .from('user_join')
-      .insert({
-        user_firstname: contact.firstname,
-        user_lastname: contact.lastname,
-        user_mail: contact.email,
-        user_phone: contact.phone,
-        auth_user_id: contact.authUserId,
-      })
-      .select()
-      .single();
-
-    if (error) {
-      return false;
-    }
-
     const contacts = await this.loadContacts();
-    const newContact = contacts.find((c) => c.id === data.id);
-
-    if (newContact) {
-      this.selectedContact.set(newContact);
-    }
-
-    return true;
+    return contacts.some((contact) => contact.id !== excludeId
+      && contact.email.toLowerCase() === email.trim().toLowerCase());
   }
 
-  /**
-   * Updates an existing contact in the Supabase database.
-   * Reloads the contact list after a successful update.
-   *
-   * @param contact The contact containing the updated values.
-   * @returns A promise resolving to true if the contact was updated
-   * successfully, otherwise false.
-   */
-  async updateContact(contact: ContactInterface): Promise<boolean> {
-    const { error } = await this.supabaseService.supabase
-      .from('user_join')
-      .update({
-        user_firstname: contact.firstname,
-        user_lastname: contact.lastname,
-        user_mail: contact.email,
-        user_phone: contact.phone,
-      })
-      .eq('id', contact.id);
-
-    if (error) {
+  /** Create a Django contact and select the returned record. */
+  async addContact(contact: Contact): Promise<boolean> {
+    try {
+      const saved = await firstValueFrom(this.http.post<ApiContact>(
+        '/api/contact/', this.contactPayload(contact),
+      ));
+      await this.loadContacts();
+      this.selectedContact.set(this.mapContact(saved));
+      return true;
+    } catch {
       return false;
     }
-
-    await this.loadContacts();
-    return true;
   }
 
-  /**
-   * Removes the currently selected contact from the local contacts signal.
-   * Clears the selected contact afterward.
-   *
-   * This method only updates the local state and does not delete
-   * the contact from the database.
-   *
-   * @returns Nothing.
-   */
+  /** Update editable contact fields without changing the linked login account. */
+  async updateContact(contact: Contact): Promise<boolean> {
+    if (contact.id === undefined) return false;
+    try {
+      await firstValueFrom(this.http.patch<ApiContact>(
+        '/api/contact/' + contact.id + '/', this.contactPayload(contact),
+      ));
+      await this.loadContacts();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Hide the selected contact locally; Django does not expose contact deletion. */
   deleteSelectedContact(): void {
     const contact = this.selectedContact();
     if (!contact) return;
-    this.contacts.update((contacts) => contacts.filter((c) => c.id !== contact.id));
+    this.contacts.update((contacts) => contacts.filter((entry) => entry.id !== contact.id));
     this.selectedContact.set(null);
   }
 
-  /**
-   * Subscribes to real-time changes in the user_join database table.
-   * Reloads all contacts whenever a contact is inserted, updated or deleted.
-   *
-   * @returns Nothing.
-   */
-  subscribeToContactChanges() {
-    this.channels = this.supabaseService.supabase
-      .channel('custom-all-channel')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'user_join' }, (payload) => {
-        this.loadContacts();
-      })
-      .subscribe();
+  /** Poll for shared contact changes while the contacts page is open. */
+  subscribeToContactChanges(): void {
+    this.unsubscribeFromContactChanges();
+    this.pollTimer = setInterval(() => { void this.loadContacts(); }, 15000);
   }
 
-  /**
-   * Removes the active real-time subscription for contact changes.
-   * Clears the stored channel after it has been removed.
-   *
-   * @returns Nothing.
-   */
-  unsubscribeFromContactChanges() {
-    if (this.channels) {
-      this.supabaseService.supabase.removeChannel(this.channels);
-      this.channels = undefined;
-    }
+  /** Stop polling when leaving the contacts page. */
+  unsubscribeFromContactChanges(): void {
+    if (this.pollTimer !== undefined) clearInterval(this.pollTimer);
+    this.pollTimer = undefined;
+  }
+
+  /** Reset session data and ignore responses from earlier sessions. */
+  clear(): void {
+    this.revision++;
+    this.unsubscribeFromContactChanges();
+    this.contacts.set([]);
+    this.selectedContact.set(null);
+    this.loadError.set('');
+  }
+
+  /** Release polling resources when Angular destroys the service. */
+  ngOnDestroy(): void {
+    this.unsubscribeFromContactChanges();
+  }
+
+  /** Map the public API profile to the existing contact interface. */
+  private mapContact(contact: ApiContact): Contact {
+    return {
+      id: contact.id,
+      firstname: contact.first_name,
+      lastname: contact.last_name,
+      email: contact.email,
+      phone: contact.phone,
+      initials: this.getInitials(contact.first_name, contact.last_name),
+      colors: this.getBubbleColors(contact.id),
+      authUserId: contact.user_id ?? undefined,
+    };
+  }
+
+  /** Translate editable fields to Django serializer names. */
+  private contactPayload(contact: Contact) {
+    return {
+      first_name: contact.firstname,
+      last_name: contact.lastname,
+      email: contact.email.trim().toLowerCase(),
+      phone: String(contact.phone ?? ''),
+    };
   }
 }

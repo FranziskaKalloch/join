@@ -80,13 +80,11 @@ export class Summary {
   get userName(): string {
     const user = this.authService.currentUser();
 
-    if (!user || user.is_anonymous) {
+    if (!user || user.is_guest) {
       return '';
     }
 
-    const fullName = user.user_metadata?.['full_name'] ?? '';
-
-    return fullName;
+    return user.full_name;
   }
 
   /*Marc Test*/

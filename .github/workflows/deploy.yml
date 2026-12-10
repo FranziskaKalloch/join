@@ -22,17 +22,6 @@ jobs:
       - name: Abhängigkeiten installieren
         run: npm ci
 
-      - name: Environment-Datei erstellen
-        run: |
-          mkdir -p src/environments
-          cat > src/environments/environment.ts <<EOF
-          export const environment = {
-            production: true,
-            supabaseUrl: '${{ secrets.SUPABASE_URL }}',
-            supabaseKey: '${{ secrets.SUPABASE_KEY }}',
-          };
-          EOF
-
       - name: Join bauen
         run: npm run build
 
