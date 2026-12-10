@@ -70,12 +70,12 @@ export class Summary {
   tasksInBoard = computed(() => this.visibleTasks.length);
 
   /**
-   * Full name of the currently logged-in user.
+   * First name of the currently logged-in user.
    *
    * If no user is logged in or the user is anonymous, an empty string is
    * returned.
    *
-   * @returns The user's full name, or an empty string.
+   * @returns The user's first name, or an empty string.
    */
   get userName(): string {
     const user = this.authService.currentUser();
@@ -84,7 +84,7 @@ export class Summary {
       return '';
     }
 
-    return user.full_name;
+    return user.first_name;
   }
 
   /*Marc Test*/
